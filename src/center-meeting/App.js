@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Location } from './Location';
+import CenterMap from './CenterMap';
+import { Location, parseCoordinatePair } from './Location';
 import { RemoteRequestError } from './providers/OpenStreetMapProvider';
 import { CenterMeetingService } from './services/CenterMeetingService';
+import { getVenueColor } from './venuePresentation';
 
 const CATEGORY_META = {
     activity: { label: 'Activity', icon: '🎯' },
@@ -24,6 +26,10 @@ function createLocation(name, address, type, latitude, longitude) {
     nextLocation.type = type;
     nextLocation.latitude = latitude ?? null;
     nextLocation.longitude = longitude ?? null;
+    nextLocation.coordinateInput = Number.isFinite(latitude) && Number.isFinite(longitude)
+        ? `${latitude}, ${longitude}`
+        : '';
+    nextLocation.coordinatesVisible = false;
     return nextLocation;
 }
 
@@ -42,6 +48,14 @@ function getTypeLabel(type) {
 
 function getTypeIcon(type) {
     return CATEGORY_META[type]?.icon ?? '📍';
+}
+
+function getWebsiteHref(website) {
+    if (!website) {
+        return null;
+    }
+
+    return /^https?:\/\//i.test(website) ? website : `https://${website}`;
 }
 
 function isLocationAddressValid(location) {
@@ -96,6 +110,32 @@ function LocationEditor({ location, onDelete, onChange, hasError, isPendingValid
                 {isPendingValidation && !hasError && <small className="field-pending">Checking address…</small>}
                 {hasError && <small className="field-error">{errorMessage || 'Please enter a valid address.'}</small>}
             </label>
+
+            {location.coordinatesVisible && (
+                <div className="coordinate-field">
+                    <label className="field-group">
+                        <span>Latitude, Longitude</span>
+                        <input
+                            type="text"
+                            value={location.coordinateInput || ''}
+                            placeholder="44.809, -85.183"
+                            aria-label={`Latitude and longitude for ${location.name || 'address'}`}
+                            onChange={(event) => onChange(location.id, 'coordinateInput', event.target.value)}
+                        />
+                    </label>
+                    {hasError && (
+                        <a
+                            className="coordinate-help"
+                            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location.address)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="In Maps, right-click or long-press the location, then copy and paste its coordinates here."
+                        >
+                            Open address in Google Maps
+                        </a>
+                    )}
+                </div>
+            )}
         </div>
     );
 }
@@ -106,6 +146,13 @@ function getUserFriendlyRemoteError(error) {
             return {
                 title: 'Too many requests',
                 message: 'The location service is temporarily busy. Please wait a moment and try again.',
+            };
+        }
+
+        if (error.status === 502) {
+            return {
+                title: 'Nearby places service is overloaded',
+                message: 'Your addresses were found and the midpoint is shown on the map, but the public OpenStreetMap service is at capacity and could not return nearby places. Explore the map or wait a minute and retry.',
             };
         }
 
@@ -142,6 +189,14 @@ function getUserFriendlyRemoteError(error) {
     };
 }
 
+function getGoogleMapsUrl(center) {
+    if (!Number.isFinite(center?.latitude) || !Number.isFinite(center?.longitude)) {
+        return null;
+    }
+
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${center.latitude},${center.longitude}`)}`;
+}
+
 export default function CenterMeetingApp() {
     const [locations, setLocations] = useState(() => buildSampleLocations());
     const [preferredType, setPreferredType] = useState('coffee');
@@ -151,15 +206,20 @@ export default function CenterMeetingApp() {
         detail: 'Finding the best meetup nearby.',
         type: preferredType,
         distance: '—',
-        center: { latitude: 42.96, longitude: -85.67 },
+        center: null,
     });
     const [nearbyVenues, setNearbyVenues] = useState([]);
     const [remoteError, setRemoteError] = useState(null);
+    const [retryCountdown, setRetryCountdown] = useState(null);
+    const [retryRequestKey, setRetryRequestKey] = useState(0);
     const [isLoading, setIsLoading] = useState(false);
     const [pendingAddressIds, setPendingAddressIds] = useState([]);
     const [resultGeocodeErrors, setResultGeocodeErrors] = useState({});
     const latestRequestIdRef = useRef(0);
     const abortControllerRef = useRef(null);
+    const retryImmediatelyRef = useRef(false);
+    const retryCooldownUntilRef = useRef(0);
+    const skipNextComputeRef = useRef(false);
     const validationTimersRef = useRef({});
     const validLocations = useMemo(
         () => locations.filter((location) => isLocationAddressValid(location)),
@@ -177,6 +237,57 @@ export default function CenterMeetingApp() {
         () => locations.some((location) => !isLocationAddressValid(location)),
         [locations]
     );
+
+    function persistResolvedLocations(resolvedLocations) {
+        const shouldPersistCoordinates = resolvedLocations.some((resolved) => {
+            const current = validLocations.find((location) => location.id === resolved.id);
+            const coordinateInput = Number.isFinite(resolved.latitude) && Number.isFinite(resolved.longitude)
+                ? `${resolved.latitude}, ${resolved.longitude}`
+                : current?.coordinateInput || '';
+            return current && (
+                !current.coordinatesVisible ||
+                current.latitude !== (resolved.latitude ?? null) ||
+                current.longitude !== (resolved.longitude ?? null) ||
+                current.coordinateInput !== coordinateInput
+            );
+        });
+
+        if (!shouldPersistCoordinates) {
+            return;
+        }
+
+        skipNextComputeRef.current = true;
+        setLocations((current) => current.map((location) => {
+            const resolved = resolvedLocations.find((entry) => entry.id === location.id);
+            if (!resolved) {
+                return location;
+            }
+
+            const coordinateInput = Number.isFinite(resolved.latitude) && Number.isFinite(resolved.longitude)
+                ? `${resolved.latitude}, ${resolved.longitude}`
+                : location.coordinateInput || '';
+
+            return {
+                ...location,
+                coordinatesVisible: true,
+                coordinateInput,
+                latitude: resolved.latitude ?? null,
+                longitude: resolved.longitude ?? null,
+            };
+        }));
+    }
+
+    useEffect(() => {
+        if (!remoteError || retryCountdown === null || retryCountdown <= 0) {
+            return undefined;
+        }
+
+        const timerId = setTimeout(() => {
+            setRetryCountdown((current) => current === null ? null : Math.max(0, current - 1));
+        }, 1000);
+
+        return () => clearTimeout(timerId);
+    }, [remoteError, retryCountdown]);
 
     useEffect(() => {
         Object.keys(validationTimersRef.current).forEach((locationId) => {
@@ -212,18 +323,28 @@ export default function CenterMeetingApp() {
     }, [locations]);
 
     useEffect(() => {
+        if (skipNextComputeRef.current) {
+            skipNextComputeRef.current = false;
+            return undefined;
+        }
+
+        if (Date.now() < retryCooldownUntilRef.current) {
+            return undefined;
+        }
+
         if (!readyToCompute) {
             if (validLocations.length < 2) {
                 abortControllerRef.current?.abort();
                 setNearbyVenues([]);
                 setIsLoading(false);
                 setRemoteError(null);
+                setRetryCountdown(null);
                 setSuggestion({
                     name: 'Need 2 valid addresses',
                     detail: 'Add at least two complete addresses before calculating the meetup midpoint.',
                     type: preferredType,
                     distance: '—',
-                    center: { latitude: 42.96, longitude: -85.67 },
+                    center: null,
                 });
                 return undefined;
             }
@@ -233,24 +354,29 @@ export default function CenterMeetingApp() {
                 setNearbyVenues([]);
                 setIsLoading(false);
                 setRemoteError(null);
+                setRetryCountdown(null);
                 setSuggestion({
                     name: 'Fix the highlighted address',
                     detail: 'The location service could not use one of the entered addresses yet. Please review the highlighted entry before calculating the meetup midpoint.',
                     type: preferredType,
                     distance: '—',
-                    center: { latitude: 42.96, longitude: -85.67 },
+                    center: null,
                 });
                 return undefined;
             }
         }
 
         const requestId = ++latestRequestIdRef.current;
+        const requestDelay = retryImmediatelyRef.current ? 0 : COMPUTE_REQUEST_DELAY_MS;
+        retryImmediatelyRef.current = false;
         const timeoutId = setTimeout(async () => {
             const controller = new AbortController();
             abortControllerRef.current?.abort();
             abortControllerRef.current = controller;
             setIsLoading(true);
+            setNearbyVenues([]);
             setRemoteError(null);
+            setRetryCountdown(null);
 
             console.log('Center Meeting compute request triggered', {
                 validLocationsCount: validLocations.length,
@@ -268,8 +394,10 @@ export default function CenterMeetingApp() {
                     return;
                 }
 
-                const center = result?.center || { latitude: 42.96, longitude: -85.67 };
+                const center = result?.center || null;
                 setResultGeocodeErrors(result?.geocodeErrors || {});
+
+                persistResolvedLocations(result?.resolvedLocations || []);
 
                 if (result?.geocodeErrors && Object.keys(result.geocodeErrors).length > 0) {
                     setSuggestion({
@@ -311,12 +439,16 @@ export default function CenterMeetingApp() {
                     error,
                 });
                 setRemoteError(friendlyError);
+                retryCooldownUntilRef.current = Date.now() + 30000;
+                setRetryCountdown(30);
+                persistResolvedLocations(error?.resolvedLocations || []);
+                const center = error?.center || centerMeetingService.computeCenter(validLocations);
                 setSuggestion({
-                    name: 'Could not resolve locations',
+                    name: 'Nearby suggestions unavailable',
                     detail: friendlyError.message,
                     type: preferredType,
                     distance: '—',
-                    center: { latitude: 42.96, longitude: -85.67 },
+                    center: center || null,
                 });
                 setNearbyVenues([]);
             } finally {
@@ -324,16 +456,33 @@ export default function CenterMeetingApp() {
                     setIsLoading(false);
                 }
             }
-        }, COMPUTE_REQUEST_DELAY_MS);
+        }, requestDelay);
 
         return () => {
             latestRequestIdRef.current += 1;
             clearTimeout(timeoutId);
             abortControllerRef.current?.abort();
         };
-    }, [readyToCompute, validLocations, hasNonEmptyInvalidLocations, preferredType, radius]);
+    }, [readyToCompute, validLocations, hasNonEmptyInvalidLocations, preferredType, radius, retryRequestKey]);
 
-    const venueList = useMemo(() => nearbyVenues.slice(0, 3), [nearbyVenues]);
+    const venueList = useMemo(() => nearbyVenues.slice(0, 5), [nearbyVenues]);
+    const hasResolvedMapCenter = validLocations.length >= 2 && validLocations.every(
+        (location) => Number.isFinite(location.latitude) && Number.isFinite(location.longitude)
+    );
+    const mapCenter = hasResolvedMapCenter ? centerMeetingService.computeCenter(validLocations) : null;
+    const googleMapsUrl = getGoogleMapsUrl(mapCenter);
+
+    function handleRetryRequest() {
+        if (retryCountdown !== 0 || isLoading) {
+            return;
+        }
+
+        retryImmediatelyRef.current = true;
+        retryCooldownUntilRef.current = 0;
+        setRetryCountdown(null);
+        setRemoteError(null);
+        setRetryRequestKey((current) => current + 1);
+    }
 
     function handleAddLocation() {
         const nextLocation = createLocation('New address', '', preferredType, null, null);
@@ -355,6 +504,19 @@ export default function CenterMeetingApp() {
             };
 
             if (field === 'address') {
+                nextLocation.latitude = null;
+                nextLocation.longitude = null;
+                nextLocation.coordinateInput = '';
+                nextLocation.coordinatesVisible = false;
+                setResultGeocodeErrors((currentErrors) => {
+                    const updatedErrors = { ...currentErrors };
+                    delete updatedErrors[id];
+                    return updatedErrors;
+                });
+            } else if (field === 'coordinateInput') {
+                const coordinates = parseCoordinatePair(value);
+                nextLocation.latitude = coordinates?.latitude ?? null;
+                nextLocation.longitude = coordinates?.longitude ?? null;
                 setResultGeocodeErrors((currentErrors) => {
                     const updatedErrors = { ...currentErrors };
                     delete updatedErrors[id];
@@ -415,6 +577,15 @@ export default function CenterMeetingApp() {
                         <div>
                             <strong>{remoteError.title}</strong>
                             <p>{remoteError.message}</p>
+                            <button
+                                type="button"
+                                className="retry-button"
+                                disabled={retryCountdown !== 0 || isLoading}
+                                aria-live="off"
+                                onClick={handleRetryRequest}
+                            >
+                                {retryCountdown === 0 ? 'Retry Request' : `Retry in ${retryCountdown ?? 30}s`}
+                            </button>
                         </div>
                     </div>
                 )}
@@ -445,13 +616,31 @@ export default function CenterMeetingApp() {
 
                 <section className="result-card">
                     <div className="map-preview">
-                        <img src="/dist/assets/img/under-construction.png" alt="Map preview under construction" />
+                        {hasResolvedMapCenter ? (
+                            <>
+                                <CenterMap center={mapCenter} radiusMiles={radius} venues={venueList} />
+                                <a className="map-open-link" href={googleMapsUrl} target="_blank" rel="noreferrer">
+                                    Explore this area in Google Maps
+                                </a>
+                            </>
+                        ) : (
+                            <p className="map-placeholder">
+                                {readyToCompute ? 'Locating addresses and preparing your map…' : 'Add at least two valid addresses to preview the map.'}
+                            </p>
+                        )}
                     </div>
 
                     <div className="result-copy">
                         <div className="result-kicker">
                             <span className="result-icon">{getTypeIcon(suggestion.type)}</span>
-                            <span>{isLoading ? 'Searching…' : 'Suggested meetup'}</span>
+                            {isLoading ? (
+                                <span className="searching-status" role="status">
+                                    <span className="searching-spinner" aria-hidden="true" />
+                                    Searching…
+                                </span>
+                            ) : (
+                                <span>Suggested meetup</span>
+                            )}
                         </div>
 
                         <h3>{suggestion.name}</h3>
@@ -460,11 +649,11 @@ export default function CenterMeetingApp() {
                         <div className="stats-grid">
                             <div>
                                 <label>Center</label>
-                                <strong>{suggestion.center ? `${suggestion.center.latitude.toFixed(3)}, ${suggestion.center.longitude.toFixed(3)}` : '—'}</strong>
+                                <strong>{mapCenter ? `${mapCenter.latitude.toFixed(3)}, ${mapCenter.longitude.toFixed(3)}` : '—'}</strong>
                             </div>
                             <div>
-                                <label>Distance</label>
-                                <strong>{suggestion.distance}</strong>
+                                <label>Search Radius</label>
+                                <strong>{radius} mi</strong>
                             </div>
                             <div>
                                 <label>Venue type</label>
@@ -477,6 +666,72 @@ export default function CenterMeetingApp() {
                         </div>
                     </div>
                 </section>
+
+                {venueList.length > 0 ? (
+                    <section className="venue-results" aria-labelledby="venue-results-title">
+                        <div className="venue-results-header">
+                            <h2 id="venue-results-title">Nearby suggestions</h2>
+                            <span>{venueList.length} places</span>
+                        </div>
+                        <div className="venue-card-list">
+                            {venueList.map((venue, index) => {
+                                const websiteHref = getWebsiteHref(venue.website);
+                                const phoneHref = venue.phone ? `tel:${venue.phone.replace(/[^\d+]/g, '')}` : null;
+                                const venueSearchQuery = [venue.name, venue.address].filter(Boolean).join(', ')
+                                    || `${venue.latitude},${venue.longitude}`;
+                                const googleMapsHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(venueSearchQuery)}`;
+
+                                return (
+                                    <article className="venue-card" key={venue.id}>
+                                        <header className="venue-card-header">
+                                            <span className="venue-card-number" style={{ backgroundColor: getVenueColor(index) }}>{index + 1}</span>
+                                            <div className="venue-card-title">
+                                                <h3>{venue.name}</h3>
+                                                <span className="venue-card-type">
+                                                    <span aria-hidden="true">{getTypeIcon(venue.type)}</span>
+                                                    {getTypeLabel(venue.type)}
+                                                </span>
+                                            </div>
+                                        </header>
+
+                                        {venue.address && <p className="venue-card-address">{venue.address}</p>}
+
+                                        <dl className="venue-card-facts">
+                                            <div>
+                                                <dt>Hours</dt>
+                                                <dd>{venue.openingHours || 'Not listed by OpenStreetMap'}</dd>
+                                            </div>
+                                            <div>
+                                                <dt>Phone</dt>
+                                                <dd>{phoneHref ? <a href={phoneHref}>{venue.phone}</a> : 'Not listed by OpenStreetMap'}</dd>
+                                            </div>
+                                            <div>
+                                                <dt>Website</dt>
+                                                <dd>{websiteHref ? <a href={websiteHref} target="_blank" rel="noreferrer">Visit website</a> : 'Not listed by OpenStreetMap'}</dd>
+                                            </div>
+                                            <div>
+                                                <dt>From midpoint</dt>
+                                                <dd>About {venue.distanceMiles.toFixed(1)} mi</dd>
+                                            </div>
+                                        </dl>
+
+                                        {venue.details?.length > 0 && (
+                                            <ul className="venue-card-details">
+                                                {venue.details.map((detail) => <li key={detail}>{detail}</li>)}
+                                            </ul>
+                                        )}
+
+                                        <a className="venue-source-link" href={googleMapsHref} target="_blank" rel="noreferrer">View in Google Maps</a>
+                                    </article>
+                                );
+                            })}
+                        </div>
+                    </section>
+                ) : (
+                    !isLoading && hasResolvedMapCenter && !remoteError && (
+                        <p className="venue-results-empty">No nearby places were found in this search radius.</p>
+                    )
+                )}
             </main>
         </div>
     );

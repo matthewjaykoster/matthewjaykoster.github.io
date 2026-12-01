@@ -1,4 +1,5 @@
 import { OpenStreetMapProvider, RemoteRequestError } from '../providers/OpenStreetMapProvider';
+import { parseCoordinatePair } from '../Location';
 
 function getGeocodeFailureMessage(address) {
     const trimmedAddress = (address || '').trim();
@@ -44,6 +45,27 @@ export class CenterMeetingService {
                 resolved.push({
                     ...location,
                     geocodeError: 'Please add a street address before calculating the meetup.',
+                });
+                continue;
+            }
+
+            if (Number.isFinite(location.latitude) && Number.isFinite(location.longitude)) {
+                resolved.push({ ...location, geocodeError: null });
+                continue;
+            }
+
+            if (location.coordinateInput?.trim()) {
+                const coordinates = parseCoordinatePair(location.coordinateInput);
+                resolved.push(coordinates
+                    ? { ...location, ...coordinates, geocodeError: null }
+                    : { ...location, geocodeError: 'Enter coordinates as latitude, longitude (for example 42.96, -85.67).' });
+                continue;
+            }
+
+            if (location.coordinatesVisible) {
+                resolved.push({
+                    ...location,
+                    geocodeError: getGeocodeFailureMessage(location.address),
                 });
                 continue;
             }
@@ -128,6 +150,7 @@ export class CenterMeetingService {
                 },
                 venues: [],
                 geocodeErrors,
+                resolvedLocations,
             };
         }
 
@@ -141,11 +164,25 @@ export class CenterMeetingService {
                 },
                 venues: [],
                 geocodeErrors,
+                resolvedLocations,
             };
         }
 
         const center = this.computeCenter(validResolvedLocations);
-        const nearbyVenues = await this.provider.getNearbyVenues(center, radiusMiles, preferredType, signal);
+        let nearbyVenues;
+        try {
+            nearbyVenues = await this.provider.getNearbyVenues(center, radiusMiles, preferredType, signal);
+        } catch (error) {
+            if (error?.name === 'AbortError') {
+                throw error;
+            }
+
+            if (error && typeof error === 'object') {
+                error.center = center;
+                error.resolvedLocations = resolvedLocations;
+            }
+            throw error;
+        }
 
         if (signal?.aborted) {
             throw new DOMException('Request aborted', 'AbortError');
@@ -172,6 +209,7 @@ export class CenterMeetingService {
             },
             venues: nearbyVenues,
             geocodeErrors,
+            resolvedLocations,
         };
     }
 }

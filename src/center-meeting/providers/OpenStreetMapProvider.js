@@ -56,6 +56,58 @@ function normalizeType(value) {
     return 'activity';
 }
 
+function buildVenueAddress(tags) {
+    const street = [tags['addr:housenumber'], tags['addr:street']].filter(Boolean).join(' ');
+    const locality = tags['addr:city'] || tags['addr:town'] || tags['addr:village'];
+
+    return [street, locality, tags['addr:state'], tags['addr:postcode']].filter(Boolean).join(', ');
+}
+
+function formatCuisine(value) {
+    return value.split(';')
+        .map((cuisine) => cuisine
+            .trim()
+            .replace(/[_-]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .replace(/\b\w/g, (letter) => letter.toUpperCase()))
+        .filter(Boolean)
+        .join(', ');
+}
+
+function buildVenueDetails(tags) {
+    const details = [];
+
+    if (tags.internet_access === 'wlan') {
+        details.push(tags['internet_access:fee'] === 'no' ? 'Free Wi-Fi' : 'Wi-Fi available');
+    }
+    if (tags.wheelchair === 'yes') {
+        details.push('Wheelchair accessible');
+    } else if (tags.wheelchair === 'limited') {
+        details.push('Limited wheelchair access');
+    } else if (tags.wheelchair === 'no') {
+        details.push('Not wheelchair accessible');
+    }
+    if (tags.outdoor_seating === 'yes') {
+        details.push('Outdoor seating');
+    }
+    if (tags.takeaway === 'yes') {
+        details.push('Takeaway available');
+    }
+    if (tags.delivery === 'yes') {
+        details.push('Delivery available');
+    }
+    if (tags.cuisine) {
+        details.push(`Cuisine: ${formatCuisine(tags.cuisine)}`);
+    }
+    if (tags.brand) {
+        details.push(`Brand: ${tags.brand}`);
+    } else if (tags.operator) {
+        details.push(`Operated by ${tags.operator}`);
+    }
+
+    return details;
+}
+
 function parseNominatimResults(results) {
     if (!Array.isArray(results) || !results.length) {
         return null;
@@ -194,16 +246,23 @@ export class OpenStreetMapProvider extends MapProvider {
 
                 return {
                     id: `${name}-${entry.id}`,
+                    osmId: entry.id,
+                    osmType: entry.type,
                     name,
                     type,
                     latitude: entry.lat,
                     longitude: entry.lon,
                     distanceMiles,
+                    address: buildVenueAddress(tags),
+                    openingHours: tags.opening_hours || tags['opening_hours:covid19'] || null,
+                    phone: tags.phone || tags['contact:phone'] || null,
+                    website: tags.website || tags['contact:website'] || null,
+                    details: buildVenueDetails(tags),
                     source: 'OpenStreetMap',
                 };
             })
             .filter((venue) => venue.distanceMiles <= radiusMiles)
             .sort((a, b) => a.distanceMiles - b.distanceMiles)
-            .slice(0, 6);
+            .slice(0, 5);
     }
 }

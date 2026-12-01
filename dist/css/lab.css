@@ -182,6 +182,22 @@ h3 {
     font-weight: 700;
 }
 
+.coordinate-field {
+    margin-top: -0.2rem;
+}
+
+.coordinate-field .field-group {
+    margin-bottom: 0.25rem;
+}
+
+.coordinate-help {
+    color: #8b4324;
+    font-size: 0.76rem;
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
 .location-card-invalid {
     border-color: rgba(196, 65, 65, 0.35);
     box-shadow: 0 0.8rem 1.5rem rgba(196, 65, 65, 0.08);
@@ -220,6 +236,25 @@ h3 {
     font-size: 0.85rem;
     line-height: 1.5;
     color: #7a1f1f;
+}
+
+.retry-button {
+    margin-top: 0.75rem;
+    padding: 0.55rem 0.8rem;
+    border: 1px solid #9a3f20;
+    border-radius: 0.5rem;
+    background: #9a3f20;
+    color: #fff;
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.retry-button:disabled {
+    border-color: #9b8580;
+    background: #9b8580;
+    cursor: not-allowed;
 }
 
 .suggestion-panel {
@@ -266,8 +301,159 @@ h3 {
     overflow: hidden;
 }
 
+.venue-results {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+}
+
+.venue-results-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.venue-results-header h2 {
+    margin: 0;
+    color: #233238;
+    font-size: 1.15rem;
+}
+
+.venue-results-header>span {
+    color: #68777d;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.venue-card-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    gap: 0.85rem;
+}
+
+.venue-card {
+    min-width: 0;
+    padding: 1rem;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    border-radius: 0.5rem;
+    background: rgba(255, 255, 255, 0.96);
+}
+
+.venue-card-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+}
+
+.venue-card-number {
+    display: inline-flex;
+    flex: 0 0 1.85rem;
+    align-items: center;
+    justify-content: center;
+    width: 1.85rem;
+    height: 1.85rem;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    color: #fff;
+    font-size: 0.8rem;
+    font-weight: 800;
+    box-shadow: 0 1px 5px rgba(15, 23, 42, 0.3);
+}
+
+.venue-card-title {
+    min-width: 0;
+}
+
+.venue-card-title h3 {
+    margin: 0;
+    color: #233238;
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+}
+
+.venue-card-type {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-top: 0.25rem;
+    color: #68777d;
+    font-size: 0.76rem;
+    font-weight: 700;
+}
+
+.venue-card-address {
+    margin: 0.8rem 0 0;
+    color: #52606d;
+    font-size: 0.82rem;
+    line-height: 1.45;
+}
+
+.venue-card-facts {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0.85rem 0 0;
+}
+
+.venue-card-facts>div {
+    display: grid;
+    grid-template-columns: 5.3rem minmax(0, 1fr);
+    gap: 0.5rem;
+    font-size: 0.76rem;
+    line-height: 1.4;
+}
+
+.venue-card-facts dt {
+    color: #68777d;
+    font-weight: 700;
+}
+
+.venue-card-facts dd {
+    min-width: 0;
+    margin: 0;
+    color: #34454b;
+    overflow-wrap: anywhere;
+}
+
+.venue-card a,
+.venue-source-link {
+    color: #176f78;
+    text-underline-offset: 0.15em;
+}
+
+.venue-card-details {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin: 0.85rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.venue-card-details li {
+    padding: 0.25rem 0.45rem;
+    border-radius: 0.25rem;
+    background: #eaf3f2;
+    color: #315a5c;
+    font-size: 0.7rem;
+    font-weight: 700;
+}
+
+.venue-source-link {
+    display: inline-block;
+    margin-top: 0.85rem;
+    font-size: 0.76rem;
+    font-weight: 700;
+}
+
+.venue-results-empty {
+    margin: 0;
+    color: #52606d;
+    font-size: 0.9rem;
+}
+
 .map-preview {
-    background: linear-gradient(180deg, #f0f8ff, #dfeaf7);
+    background: #e7eef0;
     min-height: 320px;
     position: relative;
     display: flex;
@@ -275,10 +461,74 @@ h3 {
     justify-content: center;
 }
 
-.map-preview img {
+.leaflet-map {
+    position: relative;
+    z-index: 0;
     width: 100%;
+    min-height: 320px;
     height: 100%;
-    object-fit: cover;
+}
+
+.map-loading {
+    position: absolute;
+    inset: 0;
+    z-index: 1100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(231, 238, 240, 0.94);
+    color: #52606d;
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+.map-open-link {
+    position: absolute;
+    right: 0.75rem;
+    top: 0.75rem;
+    z-index: 1200;
+    padding: 0.5rem 0.65rem;
+    border-radius: 0.4rem;
+    background: rgba(255, 255, 255, 0.96);
+    color: #273c42;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-decoration: none;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
+}
+
+.venue-marker-icon {
+    border: 0;
+    background: transparent;
+}
+
+.venue-map-pin {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 2px solid #fff;
+    border-radius: 50% 50% 50% 0;
+    background: var(--pin-color);
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.45);
+    transform: rotate(-45deg);
+}
+
+.venue-map-pin span {
+    color: #fff;
+    font-size: 0.65rem;
+    font-weight: 800;
+    transform: rotate(45deg);
+}
+
+.map-placeholder {
+    max-width: 18rem;
+    padding: 1rem;
+    color: #52606d;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    text-align: center;
 }
 
 .result-copy {
@@ -298,6 +548,34 @@ h3 {
     color: #7c8796;
     font-weight: 700;
     margin-bottom: 0.5rem;
+}
+
+.searching-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    color: #176f78;
+}
+
+.searching-spinner {
+    width: 0.9rem;
+    height: 0.9rem;
+    border: 2px solid rgba(23, 111, 120, 0.22);
+    border-top-color: #176f78;
+    border-radius: 50%;
+    animation: search-spin 0.8s linear infinite;
+}
+
+@keyframes search-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .searching-spinner {
+        animation: none;
+    }
 }
 
 .result-icon {

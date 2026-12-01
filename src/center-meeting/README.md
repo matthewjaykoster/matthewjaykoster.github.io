@@ -10,8 +10,12 @@ The app currently supports:
 - validating whether an entered address looks complete enough to use
 - debouncing requests so remote lookups do not fire on every keypress
 - preventing computation until there are at least two valid addresses
+- showing coordinates returned by geocoding and allowing users to enter a latitude/longitude pair when lookup fails
 - checking for remote provider failures and surfacing user-friendly error messages
-- showing a suggestion card for a nearby meetup venue based on the computed midpoint
+- showing an interactive midpoint map when coordinates are available, even if nearby venue lookup fails
+- drawing the search-radius circle and distinct numbered pins for suggested venues on OpenStreetMap tiles
+- showing up to five venue cards matched to map pins, with listed contact details, hours, addresses, and other available OpenStreetMap information
+- allowing a failed remote suggestion request to be retried after a 30-second cooldown
 
 The app is still a prototype rather than a polished production tool. It is best understood as a lab experiment for location planning and UX iteration, not a finished consumer-facing service.
 
